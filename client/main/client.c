@@ -8,6 +8,10 @@
 #include "host/util/util.h"        
 #include "services/gap/ble_svc_gap.h"
 
+
+/* Hardcoded target service UUID */
+#define MY_TARGET_SERVICE_UUID    0x1234 
+
 static const char *TAG = "BLE_SCANNER";
 
 /* GAP event callback to process scan results */
@@ -62,30 +66,39 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "Flags:            0x%02x", fields.flags);
     }
 
-    /* --- 16-bit Service UUIDs --- */
+   /*  --- 16-bit Service UUIDs --- 
 if (fields.uuids16 != NULL) {
     char uuid_str[BLE_UUID_STR_LEN];
+    int rc = ble_uuid_to_str(&fields.uuids16[i].u, uuid_str);
     for (int i = 0; i < fields.num_uuids16; i++) {
         ESP_LOGI(TAG, "UUID16[%d]:   %s",
-                 i, ble_uuid_to_str(&fields.uuids16[i].u, uuid_str));
+                 i,  uuid_str);
     }
 }
 
-/* --- 32-bit Service UUIDs --- */
+*/
+
+/* --- 32-bit Service UUIDs --- 
 if (fields.uuids32 != NULL) {
     char uuid_str[BLE_UUID_STR_LEN];
+    int rc= ble_uuid_to_str(&fields.uuids32[i].u, uuid_str); 
     for (int i = 0; i < fields.num_uuids32; i++) {
         ESP_LOGI(TAG, "UUID32[%d]:   %s",
-                 i, ble_uuid_to_str(&fields.uuids32[i].u, uuid_str));
+                 i,  uuid_str);
     }
 }
+*/
+
 
 /* --- 128-bit Service UUIDs --- */
 if (fields.uuids128 != NULL) {
     char uuid_str[BLE_UUID_STR_LEN];
+   
     for (int i = 0; i < fields.num_uuids128; i++) {
+ble_uuid_to_str(&fields.uuids128[i].u, uuid_str);
+
         ESP_LOGI(TAG, "UUID128[%d]:  %s",
-                 i, ble_uuid_to_str(&fields.uuids128[i].u, uuid_str));
+                 i,  uuid_str);
     }
 }
     /* --- Manufacturer Specific Data --- */
@@ -146,8 +159,8 @@ static void start_scan(void)
 
     /* Configure scan parameters */
     memset(&disc_params, 0, sizeof(disc_params));
-    disc_params.filter_duplicates = 1; // 1 to filter out repeat advertisements
-    disc_params.passive = 1;           // 1 for passive scan (no scan requests)
+    disc_params.filter_duplicates = 1; // 1 to  filter out repeat advertisements
+    disc_params.passive = 0;           // 0 ACtive  scan (scan requests)
     disc_params.itvl = 0;              // 0 default 
     disc_params.window = 0;            // 0 default 
 
