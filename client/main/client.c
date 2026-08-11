@@ -3,8 +3,13 @@
 #include <string.h>
 #include <assert.h>
 #include <stdint.h>
+#include <stdbool.h>
+#include "freertos/FreeRTOS.h" 
+#include "freertos/queue.h"
 
 
+/*usb communication */
+#include "usb_comm.h"
 
 /* NimBLE */
 #include "nimble/nimble_port.h"
@@ -14,17 +19,82 @@
 #include "services/gap/ble_svc_gap.h"
 #include "modlog/modlog.h"
 #include "esp_central.h" 
-/* Hardcoded target service UUID */
-#define MY_TARGET_SERVICE_UUID    dd124ad2-ea8f-38c5-cece-5a48e78467b9
-static const ble_uuid128_t my_svc_uuid =
-    BLE_UUID128_INIT(0xb9, 0x67, 0x84, 0xe7, 0x48, 0x5a, 0xce, 0xce,
-                     0xc5, 0x38, 0x8f, 0xea, 0xd2, 0x4a, 0x12, 0xdd);
+/*usb comm config and init done internally */
+void start_usb_communication();
+
+/* target service UUID received from usb  */
+static ble_uuid128_t my_svc_uuid;
+static bool uuid_received = false;
+
+
+
 static const char *TAG = "BLE_SCANNER";
 
 /* forward declartaions */
 static int should_connect(const struct ble_gap_disc_desc *disc);
 static void connect_if_interesting(void *disc);
 static void start_scan(void);
+
+
+/**
+ * Called when service discovery of the specified peer has completed.
+ */
+static void
+blecent_on_disc_complete(const struct peer *peer, int status, void *arg)
+{
+
+    if (status != 0) {
+        /* Service discovery failed.  Terminate the connection. */
+        MODLOG_DFLT(ERROR, "Error: Service discovery failed; status=%d "
+                    "conn_handle=%d\n", status, peer->conn_handle);
+        ble_gap_terminate(peer->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        return;
+    }
+
+    /* Service discovery has completed successfully.  Now we have a complete
+     * list of services, characteristics, and descriptors that the peer
+     * supports.
+     */
+    MODLOG_DFLT(INFO, "Service discovery complete; status=%d "
+                "conn_handle=%d\n", status, peer->conn_handle);
+
+
+
+
+     /* Iterate over all discovered services */
+    const struct peer_svc *svc;
+    SLIST_FOREACH(svc, &peer->svcs, next) {
+        char uuid_buf[BLE_UUID_STR_LEN];
+	ble_uuid_to_str(&svc->svc.uuid.u, uuid_buf);
+
+        MODLOG_DFLT(INFO, "  Service: uuid=%s start_handle=%d end_handle=%d\n",
+                     uuid_buf,
+                    svc->svc.start_handle,
+                    svc->svc.end_handle);
+
+        /* Iterate over all characteristics in this service */
+        const struct peer_chr *chr;
+        SLIST_FOREACH(chr, &svc->chrs, next) {
+            MODLOG_DFLT(INFO, "    Characteristic: uuid=%s def_handle=%d val_handle=%d properties=0x%02x\n",
+                        ble_uuid_to_str(&chr->chr.uuid.u, uuid_buf),
+                        chr->chr.def_handle,
+                        chr->chr.val_handle,
+                        chr->chr.properties);
+
+            /* Iterate over all descriptors in this characteristic */
+            const struct peer_dsc *dsc;
+            SLIST_FOREACH(dsc, &chr->dscs, next) {
+                MODLOG_DFLT(INFO, "      Descriptor: uuid=%s handle=%d\n",
+                            ble_uuid_to_str(&dsc->dsc.uuid.u, uuid_buf),
+                            dsc->dsc.handle);
+            }
+        }
+    }
+    /* Now perform three GATT procedures against the peer: read,
+     * write, and subscribe to notifications for the ANS service.
+     
+    blecent_read_write_subscribe(peer);*/
+}
 /* GAP event callback to process scan results */
 static int gap_event_cb(struct ble_gap_event *event, void *arg)
 {
@@ -162,13 +232,22 @@ case BLE_GAP_EVENT_CONNECT:
             print_conn_desc(&desc);
             MODLOG_DFLT(INFO, "\n");
 
-            /* Remember peer.
+            /* Remember peer.*/
             rc = peer_add(event->connect.conn_handle);
             if (rc != 0) {
                 MODLOG_DFLT(ERROR, "Failed to add peer; rc=%d\n", rc);
                 return 0;
             }
-*/
+
+	/* Perform service discovery */
+            rc = peer_disc_all(event->connect.conn_handle,
+                        blecent_on_disc_complete, NULL);
+            if(rc != 0) {
+                MODLOG_DFLT(ERROR, "Failed to discover services; rc=%d\n", rc);
+                return 0;
+            }
+
+
 	}else {
         MODLOG_DFLT(ERROR,
                     "Connection failed; status=%d\n",
@@ -187,9 +266,13 @@ case BLE_GAP_EVENT_CONNECT:
         MODLOG_DFLT(INFO, "disconnect; reason=%d ", event->disconnect.reason);
         print_conn_desc(&event->disconnect.conn);
         MODLOG_DFLT(INFO, "\n");
-	 /* Resume scanning. */
+	/* Forget about peer. */
+    peer_delete(event->disconnect.conn.conn_handle);
+	// Only resume scanning if we already have a UUID
+    if (uuid_received) {
         start_scan();
-        return 0;
+    }	 
+    return 0;
 
 
     default:
@@ -305,10 +388,50 @@ static void on_sync(void)
     int rc = ble_hs_util_ensure_addr(0);
     assert(rc == 0);
 
-    /* Start scanning once synced */
-    start_scan();
-}
+    }
+/* Taks to recieve and update parameters based on  usb commands sent from c# application*/ 
+void ble_config_task(void *param)
+{
+    config_msg_t msg;
+    // Set the UUID type to 128-bit
+        my_svc_uuid.u.type = BLE_UUID_TYPE_128;
 
+          // Waiting for first UUID - nothing starts until this arrives
+    ESP_LOGI(TAG, "Waiting for UUID from usb coomunication...");
+    BaseType_t xResult;
+    xResult = xQueueReceive(config_queue, &msg, portMAX_DELAY);
+	if(xResult == pdTRUE){
+		ESP_LOGI(TAG, "Received config message, type=%d", msg.type);
+
+    ESP_LOG_BUFFER_HEX(TAG,
+                       msg.uuid.u128.value,
+                       16);
+	}
+	// update stored uuid and start scan
+		memcpy(my_svc_uuid.value, msg.uuid.u128.value, 16);
+
+    uuid_received= true;
+    	start_scan();
+
+    while (1) {
+        // Block here waiting for new config from USB parser
+        if (xQueueReceive(config_queue, &msg, portMAX_DELAY) == pdTRUE) {
+            switch (msg.type) {
+                case CONFIG_NEW_UUID:
+                    // stoping discovery
+                    ble_gap_disc_cancel();
+                    // update stored uuid and restart scan
+				memcpy(my_svc_uuid.value, msg.uuid.u128.value, 16);
+
+		/* Start scanning once usb command is recieved form c sharp application */
+ 			start_scan();
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+}
 /* NimBLE host task */
 void host_task(void *param)
 {
@@ -337,6 +460,22 @@ void app_main(void)
     /* Set the synchronization callback */
     ble_hs_cfg.sync_cb = on_sync;
 
+
+     int rc;
+    /* Initialize data structures to track connected peers. */
+    rc = peer_init(MYNEWT_VAL(BLE_MAX_CONNECTIONS), 64, 64, 64);
+    assert(rc == 0);
+   /* start and config usb communication parsing*/
+    start_usb_communication();
     /* Start the host task thread */
     nimble_port_freertos_init(host_task);
+
+
+
+    /* usb command task creations */
+     xTaskCreate(ble_config_task, "ble_config", 4096, NULL, 5, NULL);
+
+
+
+
 }
