@@ -135,10 +135,17 @@ ble_uuid_to_str( &new_uuid.u,uuid_str);
 
     
     
-    
-    sprintf(pcWriteBuffer, "UUID stored: %s\r\n", uuid_str);
+    /* Log message sent back to c# to show uuid jas succsufly been parsed and stored */
+	snprintf(pcWriteBuffer, xWriteBufferLen, "UUID_SET_OK\r\n");
 
-    // Now stored_uuid can be used anywhere else in your program
+    ESP_LOGI("LOG","LOG COMMAD SENT TO PCWRITEBUFFER");
+    // Send bytes to the host
+	usb_serial_jtag_write_bytes(pcWriteBuffer, strlen(pcWriteBuffer), portMAX_DELAY);
+
+	// wait until all data is sent
+	usb_serial_jtag_wait_tx_done(portMAX_DELAY);
+
+
     return pdFALSE;
 }
 
@@ -196,6 +203,9 @@ void Command_Parse(char* Cmd)
                 cInputIndex++;
             }
         }
+    
+       
+    
     }
 }
 static void usb_rx_task(void *arg)

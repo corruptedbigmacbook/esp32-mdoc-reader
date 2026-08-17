@@ -11,8 +11,9 @@ extern "C" {
 #include <string.h>
 #include <stdbool.h>
 #include <ctype.h>
-
-
+#include "freertos/FreeRTOS.h"   
+#include "freertos/task.h"        i
+#include "freertos/queue.h"
 
 
 #include "host/ble_uuid.h"
