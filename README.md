@@ -1,4 +1,4 @@
-### Sammple of my output currently 
+### Sample of my output currently 
 
 - `I (376) USB_RX: USB Serial JTAG driver installed.`
 - `I (376) USB_RX: Received 47 bytes: set_uuid 9d10db8c-3d39-6c84-5d89-f579fb847505`
